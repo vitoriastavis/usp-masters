@@ -53,9 +53,7 @@ g <- graph_from_data_frame(
 
 # Remover loops e arestas duplicadas
 g <- simplify(
-  g,
-  remove.multiple = TRUE,
-  remove.loops = TRUE
+  g
 )
 
 vcount(g)
@@ -526,10 +524,8 @@ write_csv(class_frequency, "checkpoints/class_frequency.csv")
 
 
 ```{R}
-metabolite_classes <- read.csv("checkpoints/metabolite_communities.csv")
-
 universe <- metabolite_classes |>
-  distinct(name, community)
+  distinct(CID, community)
 
 enrichment <- expand_grid(
   community = sort(unique(universe$community)),
@@ -652,7 +648,7 @@ gene_communities |>
   summarise(genes = paste(name, collapse = ", "))
 
 gene_comm<- gene_communities |>
-  filter(community %in% c(1, 6))
+  filter(community %in% c(1, 4))
 ```
 
 # louvain
@@ -765,9 +761,9 @@ g_c1 <- induced_subgraph(
   vids = V(g_leiden_B)[community == 1 & type != "Species"]
 )
 
-g_c6 <- induced_subgraph(
+g_c4 <- induced_subgraph(
   g_leiden_B,
-  vids = V(g_leiden_B)[community == 6 & type != "Species"]
+  vids = V(g_leiden_B)[community == 4 & type != "Species"]
 )
 
 ```
@@ -794,18 +790,13 @@ met_gene_edges <- igraph::as_data_frame(
   ) |>
   distinct()
 
-head(met_gene_edges)
-nrow(met_gene_edges)
-
-head(met_gene_edges)
-
 gene_preference <- universe |>
   mutate(community = as.integer(community)) |>
   filter(community %in% c(1, 4)) |>
-  inner_join(met_gene_edges, by = c("name" = "CID")) |>
+  inner_join(met_gene_edges, by = c("CID" = "CID")) |>
   group_by(community, Gene) |>
   summarise(
-    n_interacting = n_distinct(name),
+    n_interacting = n_distinct(CID),
     .groups = "drop"
   ) |>
   complete(
@@ -835,14 +826,13 @@ gene_difference <- gene_preference |>
 
 print(gene_difference, n = Inf)
 
-plot_difference_6 <- ggplot(
+plot_difference <- ggplot(
   gene_difference,
   aes(
     x = difference,
     y = reorder(Gene, difference),
     fill = preference
-  )
-) +
+    )) +
   geom_col() +
   geom_vline(xintercept = 0, colour = "grey40") +
   scale_fill_manual(values = c(
@@ -851,8 +841,8 @@ plot_difference_6 <- ggplot(
     "No difference" = "grey70"
   )) +
   scale_x_continuous(
-    limits = c(-90, 90),
-    breaks = seq(-90, 90, 10)
+    limits = c(-96, 96),
+    breaks = seq(-95, 95, 10)
   ) +
   labs(
     x = "Difference in interacting metabolites (percentage points)",
@@ -873,13 +863,23 @@ plot_difference_6 <- ggplot(
   linewidth = 0.5) 
 
 ggsave(
-  "gene_preference2.png",
+  "gene_preference.png",
   plot_difference,
   width = 10,
   height = 10
 )
 
-write_csv(gene_difference, "gene_difference.csv")
+ggsave(
+  "gene_preference.pdf",
+  plot = plot_difference,
+  device = grDevices::cairo_pdf,
+  width = 10,
+  height = 10,
+  units = "in",
+  bg = "white"
+)
+
+write_csv(gene_difference, "checkpoints/gene_difference.csv")
 ```
 
 ```{r}
@@ -890,97 +890,166 @@ top_c1 <- gene_difference |>
 top_c4 <- gene_difference |>
   filter(difference <= -10) |>
   pull(Gene)
+```
 
+```{r}
+centrality_c1 <- read_csv("centrality_c1_p70.csv",
+                         show_col_types = FALSE)
+
+centrality_c4 <- read_csv("centrality_c4_p70.csv",
+                         show_col_types = FALSE)
+
+selected_metabolites <- bind_rows(
+  centrality_c1 |> mutate(community = 1),
+  centrality_c4 |> mutate(community = 4)
+) |>
+  mutate(CID = as.character(CID)) |>
+  left_join(
+    mets_classified |>
+      mutate(CID = as.character(CID)) |>
+      select(CID, Name, Classification),
+    by = "CID"
+  )
+```
+
+```{r}
+node_classes <- metabolite_classes |>
+  mutate(
+    CID = as.character(CID),
+    community = as.integer(community)
+  ) |>
+  inner_join(
+    selected_metabolites |>
+      distinct(CID, community),
+    by = c("CID", "community")
+  ) |>
+  inner_join(
+    enrichment_sig |>
+      filter(p_adj < 0.01) |>
+      mutate(community = as.integer(community)) |>
+      select(community, Classification,
+             fold_enrichment, p_adj),
+    by = c("community", "Classification")
+  ) |>
+  arrange(desc(fold_enrichment), p_adj, Classification) |>
+  group_by(CID, community) |>
+  slice_head(n = 1) |>
+  ungroup()
+
+fallback_classes <- other_metabolites |>
+  transmute(
+    CID,
+    community = as.integer(community),
+    Classification = str_to_lower(Class),
+    fold_enrichment = NA_real_,
+    p_adj = NA_real_
+  )
+
+node_classes <- bind_rows(
+  node_classes,
+  fallback_classes
+)
+
+selected_metabolites |>
+  select(CID, Name, community) |>
+  left_join(
+    node_classes |>
+      select(CID, community, Classification,
+             fold_enrichment, p_adj),
+    by = c("CID", "community")
+  ) |>
+  print(n = Inf)
+```
+
+```{r}
 filter_network <- function(g, comm, genes) {
 
+  cids <- selected_metabolites |>
+    filter(community == comm) |>
+    pull(CID)
+
+  # Selecionar metabólitos e alvos
   g_sub <- induced_subgraph(
     g,
     vids = V(g)[
-      (community == comm & type == "Metabolite") |
+      (type == "Metabolite" &
+         community == comm & name %in% cids) |
       (type == "Gene" & name %in% genes)
     ]
   )
 
-  # Remover nós sem interações
+  # Manter apenas interações metabólito-alvo
+  edge_types <- ends(g_sub, E(g_sub), names = FALSE)
+
+  g_sub <- delete_edges(
+    g_sub,
+    E(g_sub)[
+      V(g_sub)$type[edge_types[, 1]] ==
+      V(g_sub)$type[edge_types[, 2]]
+    ]
+  )
+
+  # Remover nós isolados
   g_sub <- delete_vertices(
     g_sub,
     V(g_sub)[degree(g_sub) == 0]
   )
 
+  # Atribuir classificação química
+  classes <- node_classes |>
+    filter(community == comm)
+
+  V(g_sub)$chemical_class <- classes$Classification[
+    match(V(g_sub)$name, classes$CID)
+  ]
+
+  V(g_sub)$chemical_class <- case_when(
+    V(g_sub)$type == "Gene" ~ "Molecular target",
+    is.na(V(g_sub)$chemical_class) ~ "Other metabolites",
+    TRUE ~ str_to_sentence(V(g_sub)$chemical_class)
+  )
+
   g_sub
 }
 
-g_c1_top <- filter_network(g_leiden_B, 1, top_c1)
-g_c4_top <- filter_network(g_leiden_B, 4, top_c4)
-```
-
-```{r}
-class_metrics <- enrichment_sig |>
-  filter(community %in% c(1, 4)) |>
-  mutate(
-    coverage = a / (a + b),
-    specificity = a / (a + c)
-  ) |>
-  select(
-    community,
-    Classification,
-    n_metabolites = a,
-    fold_enrichment,
-    coverage,
-    specificity,
-    p_adj
-  ) |>
-  arrange(community, desc(fold_enrichment))
-
-print(class_metrics, n = Inf)
-
-top_classes <- class_metrics |>
-  group_by(community) |>
-  slice_max(fold_enrichment, n = 2, with_ties = FALSE) |>
-  ungroup()
-```
-
-
-```{r}
-node_classes <- metabolite_classes |>
-  mutate(community = as.integer(community)) |>
-  inner_join(
-    enrichment_sig |>
-      mutate(community = as.integer(community)) |>
-      select(community, Classification, p_adj),
-    by = c("community", "Classification")
-  ) |>
-  group_by(CID, community) |>
-  slice_min(p_adj, n = 1, with_ties = FALSE) |>
-  ungroup()
-
-add_classes <- function(g) {
-  V(g)$chemical_class <- node_classes$Classification[
-    match(V(g)$name, node_classes$CID)
-  ]
-
-  V(g)$chemical_class <- case_when(
-    V(g)$type == "Gene" ~ "Molecular target",
-    is.na(V(g)$chemical_class) ~ "Other metabolites",
-    TRUE ~ V(g)$chemical_class
-  )
-
-  g
-}
-g_c1_top <- add_classes(g_c1_top)
-g_c4_top <- add_classes(g_c4_top)
-
-plot_c1_top <- plot_network_top(g_c1_top, "Community 1")
-plot_c4_top <- plot_network_top(g_c4_top, "Community 4")
+g_c1_final <- filter_network(g_leiden_B, 1, top_c1)
+g_c4_final <- filter_network(g_leiden_B, 4, top_c4)
 ```
 
 ```{r}
 palette <- c(
-  "Amino acids and derivatives" = "#0072B2",
-  "Flavonoids" = "#D55E00",
+  "#E41A1C", # Vermelho
+  "#388FF9", # Azul
+  "#984EA3", # Roxo
+  "#FF7F00", # Laranja
+  "#4DAF4A", # Verde
+  "#FFFF33", # Amarelo
+  "#A65628", # Marrom
+  "#F781BF", # Rosa
+  "#00CAF0"  # Turquesa / Ciano
+)
+
+palette <- c(
+  setNames(
+    palette,
+    chemical_classes
+  ),
   "Molecular target" = "#222222",
   "Other metabolites" = "#CCCCCC"
 )
+
+concentric_layout <- function(g) {
+
+  igraph::as_data_frame(g, what = "vertices") |>
+    group_by(type) |>
+    mutate(
+      angle = 2 * pi * (row_number() - 1) / n(),
+      radius = if_else(type == "Gene", 0.4, 1),
+      x = radius * cos(angle),
+      y = radius * sin(angle)
+    ) |>
+    ungroup()
+}
 
 plot_network_top <- function(g, title) {
 
@@ -988,17 +1057,23 @@ plot_network_top <- function(g, title) {
 
   set.seed(123)
 
-  ggraph(g, layout = "manual", 
+  ggraph(g, layout = "manual",
          x = coords$x, y = coords$y) +
+
     geom_edge_link(
-      alpha = 0.15,
+      alpha = 0.4,
       colour = "grey50",
-      linewidth = 0.3
+      linewidth = 0.5
     ) +
+
     geom_node_point(
-      aes(colour = chemical_class, shape = type),
+      aes(
+        shape = type,
+        colour = chemical_class
+      ),
       size = 5
     ) +
+
     geom_node_text(
       aes(
         label = name,
@@ -1011,162 +1086,96 @@ plot_network_top <- function(g, title) {
       box.padding = 0.5,
       point.padding = 0.8
     ) +
-    scale_colour_manual(values = palette) +
-    scale_shape_manual(
-      values = c("Gene" = 17, "Metabolite" = 16)
+
+    scale_colour_manual(
+      values = palette,
+      breaks = function(x) setdiff(x, "Molecular target")
     ) +
+
+    scale_shape_manual(
+      values = c("Gene" = 17, "Metabolite" = 16),
+      labels = c("Gene" = "Target", "Metabolite" = "Metabolite")
+    ) +
+
     labs(
       title = title,
-      colour = "Chemical classification",
-      shape = "Node type"
+      shape = "Node type",
+      colour = "Chemical classification"
     ) +
+
+    guides(
+      shape = guide_legend(order = 1),
+      colour = guide_legend(order = 2, nrow = 3, byrow = TRUE)
+    ) +
+
     coord_fixed() +
-    theme_graph(base_family = "sans",
-                base_size = 16) +
-    theme(plot.title = element_text(hjust = 0.5, size = 20),
-          legend.title = element_text(size = 16),
-          legend.text = element_text(size = 14),
-          legend.position = "bottom",
-          legend.box = "vertical",
-          legend.box.just = "center")
+
+    theme_graph(
+      base_family = "sans",
+      base_size = 16
+    ) +
+
+    theme(
+      plot.title = element_text(hjust = 0.5, size = 20),
+      legend.title = element_text(size = 14, hjust = 0.5),
+      legend.title.position = "top",
+      legend.text = element_text(size = 12),
+      legend.position = "bottom",
+      legend.box = "vertical",
+      legend.box.just = "center"
+    ) +
+    labs(
+      title = NULL,
+      shape = "Node type",
+      colour = "Chemical classification"
+    ) 
+  
+  
 }
+
+plot_c1 <- plot_network_top(g_c1_final, "Community 1")
+plot_c4 <- plot_network_top(g_c4_final, "Community 4")
 ```
 
 ```{r}
-selected_metabolites <- metabolite_classes |>
-  mutate(community = as.integer(community)) |>
-  filter(
-    (community == 1 & Classification == "amino acids and derivatives") |
-    (community == 4 & Classification == "flavonoids")
+# so pra manter os q precisam ir pelo classyfire
+other_metabolites <- selected_metabolites |>
+  anti_join(node_classes, by = c("CID", "community")) |>
+  select(CID, Name, community) |>
+  left_join(
+    mets_merged |>
+      mutate(CID = as.character(CID)) |>
+      select(CID, Superclass, Class, Subclass),
+    by = "CID"
   ) |>
-  distinct(CID, community, Classification)
+  arrange(community)
 
-filter_chemical <- function(g, comm) {
+print(other_metabolites, n = Inf, width = Inf)
+```
 
-  cids <- selected_metabolites |>
-    filter(community == comm) |>
-    pull(CID)
-
-  g_sub <- induced_subgraph(
-    g,
-    vids = V(g)[type == "Gene" | name %in% cids]
-  )
-
-  g_sub <- delete_vertices(
-    g_sub,
-    V(g_sub)[degree(g_sub) == 0]
-  )
-
-  g_sub
-}
-
-g_c1_chemical <- filter_chemical(g_c1_top, 1)
-g_c4_chemical <- filter_chemical(g_c4_top, 4)
-
-V(g_c1_chemical)$chemical_class <- ifelse(
-  V(g_c1_chemical)$type == "Gene",
-  "Molecular target",
-  "Amino acids and derivatives"
-)
-
-V(g_c4_chemical)$chemical_class <- ifelse(
-  V(g_c4_chemical)$type == "Gene",
-  "Molecular target",
-  "Flavonoids"
-)
-
-concentric_layout <- function(g) {
-
-  nodes <- igraph::as_data_frame(g, what = "vertices") |>
-    group_by(type) |>
-    mutate(
-      angle = 2 * pi * (row_number() - 1) / n(),
-      radius = if_else(type == "Gene", 0.4, 1),
-      x = radius * cos(angle),
-      y = radius * sin(angle)
-    ) |>
-    dplyr::ungroup()
-
-  nodes
-}
-
-plot_c1_chem <- plot_network_top(g_c1_chemical, "Community 1")
-plot_c4_chem <- plot_network_top(g_c4_chemical, "Community 4")
-
+```{r}
 ggsave(
-  "network_c1.png",
-  plot = plot_c1_chem,
+  "network_c1.pdf",
+  plot = plot_c1,
+  device = grDevices::cairo_pdf,
   width = 10,
   height = 10,
   units = "in",
-  dpi = 600,
   bg = "white"
 )
 
 ggsave(
-  "network_c4.png",
-  plot = plot_c4_chem,
+  "network_c4.pdf",
+  plot = plot_c4,
+  device = grDevices::cairo_pdf,
   width = 10,
   height = 10,
   units = "in",
-  dpi = 600,
   bg = "white"
 )
-```
-
-```{r}
-mets_c1 <- metabolite_communities |>
-  filter(community == 1) |>
-  pull(name)
-
-mets_c4 <- metabolite_communities |>
-  filter(community == 4) |>
-  pull(name)
-
-# Metabólitos em comum
-overlap <- intersect(mets_c1, mets_c4)
-
-# Quantidade
-length(overlap)
-
-# CIDs compartilhados
-overlap
-```
-
-```{r}
-mets_classified |>
-  filter(CID %in% c(10559720, 104775, 348154, 107, 10394, 49831816)) |>
-  mutate(
-    phenylpropanoid = str_detect(
-      Classification,
-      fixed("phenylpropanoids and polyketides")
-    )
-  ) |>
-  select(CID, Name, phenylpropanoid)
-
-mets_classified |>
-  filter(CID %in% c(10559720, 104775, 348154, 107, 10394, 49831816)) |>
-  mutate(
-    fla = str_detect(
-      Classification,
-      fixed("flavonoids")
-    )
-  ) |>
-  select(CID, Name, fla)
-
-mets_classified |>
-  filter(CID %in% c(10559720, 104775, 348154, 107, 10394, 49831816)) |>
-  mutate(
-    fla = str_detect(
-      Classification,
-      fixed("amino acids and derivatives")
-    )
-  ) |>
-  select(CID, Name, fla)
 ```
 
 ````{r}
-
 metabolite_communities |>
   filter(community == 1) |>
   pull(name) |>
@@ -1177,3 +1186,41 @@ metabolite_communities |>
   pull(name) |>
   writeLines("mets_c4.txt")
 ````
+
+```{R}
+library(cowplot)
+
+figure_network <- ggdraw() +
+  draw_plot(
+    plot_difference,
+    x = 0, y = 0,
+    width = 0.45, height = 1
+  ) +
+  draw_plot(
+    plot_c1,
+    x = 0.45, y = 0.5,
+    width = 0.55, height = 0.5
+  ) +
+  draw_plot(
+    plot_c4,
+    x = 0.45, y = 0,
+    width = 0.55, height = 0.5
+  ) +
+  draw_plot_label(
+    label = c("A", "B", "C"),
+    x = c(0, 0.45, 0.45),
+    y = c(1, 1, 0.5),
+    size = 20,
+    fontface = "bold"
+  )
+
+ggsave(
+  "Figure_6.pdf",
+  plot = figure_network,
+  device = grDevices::cairo_pdf,
+  width = 18,
+  height = 16,
+  units = "in",
+  bg = "white"
+)
+```
