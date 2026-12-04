@@ -337,7 +337,7 @@ community_stability
 ```{R}
 V(g_leiden_B)$community <- representative_B
 
-community_nodes <- as_data_frame(
+community_nodes <- igraph::as_data_frame(
   g_leiden_B,
   what = "vertices"
 )
@@ -346,7 +346,7 @@ head(community_nodes)
 ```
 
 ```{r}
-metabolite_communities <- as_data_frame(
+metabolite_communities <- igraph::as_data_frame(
   g_leiden_B,
   what = "vertices"
 ) |>
@@ -524,9 +524,12 @@ write_csv(community_stability, "checkpoints/community_stability.csv")
 write_csv(class_frequency, "checkpoints/class_frequency.csv")
 ```
 
+
 ```{R}
+metabolite_classes <- read.csv("checkpoints/metabolite_communities.csv")
+
 universe <- metabolite_classes |>
-  distinct(CID, community)
+  distinct(name, community)
 
 enrichment <- expand_grid(
   community = sort(unique(universe$community)),
@@ -628,7 +631,7 @@ plot_communities <- ggplot(
                         panel.grid.major.y = element_blank(),
                         panel.grid.minor = element_blank())
 ggsave(
-  "communities.png",
+  "communities_dotplot.png",
   plot = plot_communities,
   width = 14,
   height = 8,
@@ -649,7 +652,7 @@ gene_communities |>
   summarise(genes = paste(name, collapse = ", "))
 
 gene_comm<- gene_communities |>
-  filter(community %in% c(1, 4))
+  filter(community %in% c(1, 6))
 ```
 
 # louvain
@@ -762,128 +765,11 @@ g_c1 <- induced_subgraph(
   vids = V(g_leiden_B)[community == 1 & type != "Species"]
 )
 
-g_c4 <- induced_subgraph(
+g_c6 <- induced_subgraph(
   g_leiden_B,
-  vids = V(g_leiden_B)[community == 4 & type != "Species"]
+  vids = V(g_leiden_B)[community == 6 & type != "Species"]
 )
 
-plot_network <- function(g, g_layout) {
-  set.seed(123)
-
-  ggraph(g, layout = g_layout) +
-    geom_edge_link(
-      alpha = 0.15,
-      colour = "grey60",
-      linewidth = 0.3
-    ) +
-    geom_node_point(
-      aes(colour = type, shape = type),
-      size = 3
-    ) +
-    geom_node_text(
-      aes(label = ifelse(type == "Gene", name, "")),
-      repel = TRUE,
-      size = 3
-    ) +
-    scale_colour_manual(values = c(
-      "Gene" = "#D95F02",
-      "Metabolite" = "#1B9E77"
-    )) +
-    theme_graph()
-}
-```
-
-```{r}
-plot_c1 <- plot_network(g_c1, "circle")
-plot_c4 <- plot_network(g_c4, "circle")
-```
-
-```{r}
-met_gene_edges <- as_data_frame(g_leiden_B, what = "edges") |>
-  transmute(
-    CID = if_else(from %in% gene_communities$name, to, from),
-    Gene = if_else(from %in% gene_communities$name, from, to)
-  ) |>
-  filter(
-    Gene %in% gene_communities$name,
-    CID %in% universe$CID
-  ) |>
-  distinct()
-
-heatmap_classes <- metabolite_classes |>
-  mutate(community = as.integer(community)) |>
-  inner_join(
-    enrichment_sig |>
-      mutate(community = as.integer(community)) |>
-      filter(community %in% c(1, 4)) |>
-      select(community, Classification),
-    by = c("community", "Classification")
-  ) |>
-  distinct(CID, community, Classification)
-
-class_totals <- heatmap_classes |>
-  group_by(community, Classification) |>
-  summarise(
-    n_total = n_distinct(CID),
-    .groups = "drop"
-  )
-
-heatmap_data <- heatmap_classes |>
-  inner_join(met_gene_edges, by = "CID",
-             relationship = "many-to-many") |>
-  group_by(community, Classification, Gene) |>
-  summarise(
-    n_interacting = n_distinct(CID),
-    .groups = "drop"
-  ) |>
-  complete(
-    nesting(community, Classification),
-    Gene = gene_communities$name,
-    fill = list(n_interacting = 0)
-  ) |>
-  left_join(
-    class_totals,
-    by = c("community", "Classification")
-  ) |>
-  mutate(
-    percentage = 100 * n_interacting / n_total
-  )
-
-plot_heatmap <- ggplot(
-  heatmap_data,
-  aes(x = Gene, y = Classification, fill = percentage)
-) +
-  geom_tile(colour = "white", linewidth = 0.3) +
-  facet_grid(
-    community ~ .,
-    scales = "free_y",
-    space = "free_y",
-    labeller = label_both
-  ) +
-  scale_fill_viridis_c(
-    option = "plasma",
-    limits = c(0, 100),
-    name = "Interacting\nmetabolites (%)"
-  ) +
-  labs(
-    x = "Molecular target",
-    y = "Chemical classification"
-  ) +
-  theme_bw() +
-  theme(
-    axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
-    panel.grid = element_blank()
-  )
-
-ggsave(
-  filename = "heatmap_communities.pdf",
-  plot = plot_heatmap,
-  width = 16,
-  height = 6,
-  units = "in"
-)
-
-write_csv(heatmap_data, "heatmap_data.csv")
 ```
 
 ```{r}
@@ -892,13 +778,34 @@ community_totals <- universe |>
   filter(community %in% c(1, 4)) |>
   dplyr::count(community, name = "n_total")
 
+met_gene_edges <- igraph::as_data_frame(
+  g_leiden_B,
+  what = "edges"
+) |>
+  filter(
+    (from %in% gene_communities$name &
+       to %in% metabolite_communities$name) |
+    (to %in% gene_communities$name &
+       from %in% metabolite_communities$name)
+  ) |>
+  transmute(
+    CID = if_else(from %in% gene_communities$name, to, from),
+    Gene = if_else(from %in% gene_communities$name, from, to)
+  ) |>
+  distinct()
+
+head(met_gene_edges)
+nrow(met_gene_edges)
+
+head(met_gene_edges)
+
 gene_preference <- universe |>
   mutate(community = as.integer(community)) |>
   filter(community %in% c(1, 4)) |>
-  inner_join(met_gene_edges, by = "CID") |>
+  inner_join(met_gene_edges, by = c("name" = "CID")) |>
   group_by(community, Gene) |>
   summarise(
-    n_interacting = n_distinct(CID),
+    n_interacting = n_distinct(name),
     .groups = "drop"
   ) |>
   complete(
@@ -928,7 +835,7 @@ gene_difference <- gene_preference |>
 
 print(gene_difference, n = Inf)
 
-plot_difference <- ggplot(
+plot_difference_6 <- ggplot(
   gene_difference,
   aes(
     x = difference,
@@ -966,7 +873,7 @@ plot_difference <- ggplot(
   linewidth = 0.5) 
 
 ggsave(
-  "gene_preference.png",
+  "gene_preference2.png",
   plot_difference,
   width = 10,
   height = 10
@@ -1257,3 +1164,16 @@ mets_classified |>
   ) |>
   select(CID, Name, fla)
 ```
+
+````{r}
+
+metabolite_communities |>
+  filter(community == 1) |>
+  pull(name) |>
+  writeLines("mets_c1.txt")
+
+metabolite_communities |>
+  filter(community == 4) |>
+  pull(name) |>
+  writeLines("mets_c4.txt")
+````
