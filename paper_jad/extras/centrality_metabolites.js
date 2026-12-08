@@ -14,6 +14,24 @@ const data = JSON.parse(
     fs.readFileSync('../network/network.cyjs', 'utf8')
 );
 
+// Renomear metabólitos
+const renameMap = {
+    no7: "m4",
+    no12: "m1",
+    no13: "m2",
+    no17: "m3",
+    no3: "m5"
+};
+
+data.elements.nodes.forEach(node => {
+    const oldName = node.data.name;
+
+    if (renameMap[oldName]) {
+        node.data.name = renameMap[oldName];
+        node.data.shared_name = renameMap[oldName];
+    }
+});
+
 const clean = x => String(x == null ? '' : x).replace(/"/g, '').trim();
 
 for (const n of data.elements.nodes) {
@@ -165,7 +183,7 @@ for (const c of [1, 4]) {
     const selected = subset.filter(r => r.passes);
 
     // Exportar todos os metabólitos da comunidade
-    save(`centrality_c${c}_all.csv`, subset);
+    //save(`centrality_c${c}_all.csv`, subset);
 
     // Exportar apenas os selecionados
     save(`centrality_c${c}_p${Q}.csv`, selected);
