@@ -635,6 +635,15 @@ ggsave(
   dpi = 600,
   bg = "white"
 )
+ggsave(
+  "Figure_5.pdf",
+  plot = plot_communities,
+  device = grDevices::cairo_pdf,
+  width = 14,
+  height = 8,
+  units = "in",
+  bg = "white"
+)
 ```
 
 ```{R}
@@ -819,7 +828,6 @@ z_c1_targets <- z_c1[z_c1$zscore > 0, "target"]
 z_c4_targets <- z_c4[z_c4$zscore > 0, "target"]
 ```
 
-
 ```{r}
 centrality_c1 <- read_csv("centrality_c1_p70.csv",
                          show_col_types = FALSE)
@@ -887,6 +895,22 @@ selected_metabolites |>
     by = c("CID", "community")
   ) |>
   print(n = Inf)
+```
+
+```{r}
+# so pra manter os q precisam ir pelo classyfire
+other_metabolites <- selected_metabolites |>
+  anti_join(node_classes, by = c("CID", "community")) |>
+  select(CID, Name, community) |>
+  left_join(
+    mets_merged |>
+      mutate(CID = as.character(CID)) |>
+      select(CID, Superclass, Class, Subclass),
+    by = "CID"
+  ) |>
+  arrange(community)
+
+print(other_metabolites, n = Inf, width = Inf)
 ```
 
 ```{r}
@@ -1091,22 +1115,6 @@ plot_network_top <- function(g, title) {
 
 plot_c1 <- plot_network_top(g_c1_z, "Community 1")
 plot_c4 <- plot_network_top(g_c4_z, "Community 4")
-```
-
-```{r}
-# so pra manter os q precisam ir pelo classyfire
-other_metabolites <- selected_metabolites |>
-  anti_join(node_classes, by = c("CID", "community")) |>
-  select(CID, Name, community) |>
-  left_join(
-    mets_merged |>
-      mutate(CID = as.character(CID)) |>
-      select(CID, Superclass, Class, Subclass),
-    by = "CID"
-  ) |>
-  arrange(community)
-
-print(other_metabolites, n = Inf, width = Inf)
 ```
 
 ```{r}
