@@ -769,128 +769,56 @@ g_c4 <- induced_subgraph(
 ```
 
 ```{r}
-community_totals <- universe |>
-  mutate(community = as.integer(community)) |>
-  filter(community %in% c(1, 4)) |>
-  dplyr::count(community, name = "n_total")
+target_proportion_c1 <- data.frame()
+target_proportion_c4 <- data.frame()
 
-met_gene_edges <- igraph::as_data_frame(
-  g_leiden_B,
-  what = "edges"
-) |>
-  filter(
-    (from %in% gene_communities$name &
-       to %in% metabolite_communities$name) |
-    (to %in% gene_communities$name &
-       from %in% metabolite_communities$name)
-  ) |>
-  transmute(
-    CID = if_else(from %in% gene_communities$name, to, from),
-    Gene = if_else(from %in% gene_communities$name, from, to)
-  ) |>
-  distinct()
+total_c1 <- nrow(metabolite_communities[metabolite_communities$community == 1,])
+total_c4 <- nrow(metabolite_communities[metabolite_communities$community == 4,])
 
-gene_preference <- universe |>
-  mutate(community = as.integer(community)) |>
-  filter(community %in% c(1, 4)) |>
-  inner_join(met_gene_edges, by = c("CID" = "CID")) |>
-  group_by(community, Gene) |>
-  summarise(
-    n_interacting = n_distinct(CID),
-    .groups = "drop"
-  ) |>
-  complete(
-    community = c(1, 4),
-    Gene = gene_communities$name,
-    fill = list(n_interacting = 0)
-  ) |>
-  left_join(community_totals, by = "community") |>
-  mutate(percentage = 100 * n_interacting / n_total)
+for (target in gene_comm$name){
+  mets_predicted <- met_gene_edges[met_gene_edges$Gene == target, "CID"]
+  coms <- universe[universe$CID %in% mets_predicted, "community"] 
+  
+  mets_predicted_c1 <- nrow(coms[coms$community == 1,])
+  mets_predicted_c4 <- nrow(coms[coms$community == 4,])
+  
+  percent_c1 <- as.numeric(round(mets_predicted_c1/total_c1,3)*100)
+  percent_c4 <- as.numeric(round(mets_predicted_c4/total_c4,3)*100)
+  
+  if (gene_comm[gene_comm$name == target, "community"]== 1) {
+    target_proportion_c1 <- rbind(target_proportion_c1, data.frame(target, mets_predicted_c1, percent_c1))
+  } else {
+    target_proportion_c4 <- rbind(target_proportion_c4, data.frame(target, mets_predicted_c4, percent_c4))
+  }
+}
 
-gene_difference <- gene_preference |>
-  select(Gene, community, percentage) |>
-  pivot_wider(
-    names_from = community,
-    values_from = percentage,
-    names_prefix = "C"
-  ) |>
+colnames(target_proportion_c1) <- c("target", "predicted_m", "percent")
+colnames(target_proportion_c4) <- c("target", "predicted_m", "percent")
+
+target_proportion_c1 <- target_proportion_c1 |>
+  arrange(desc(percent))
+target_proportion_c4 <- target_proportion_c4 |>
+  arrange(desc(percent))
+
+target_zscore_c1 <- target_proportion_c1 |>
   mutate(
-    difference = C1 - C4,
-    preference = case_when(
-      difference > 0 ~ "Community 1",
-      difference < 0 ~ "Community 4",
-      TRUE ~ "No difference"
-    )
+    zscore = (predicted_m - mean(predicted_m)) / sd(predicted_m)
   ) |>
-  arrange(desc(difference))
+  arrange(desc(zscore))
 
-print(gene_difference, n = Inf)
+target_zscore_c4 <- target_proportion_c4 |>
+  mutate(
+    zscore = (predicted_m - mean(predicted_m)) / sd(predicted_m)
+  ) |>
+  arrange(desc(zscore))
 
-plot_difference <- ggplot(
-  gene_difference,
-  aes(
-    x = difference,
-    y = reorder(Gene, difference),
-    fill = preference
-    )) +
-  geom_col() +
-  geom_vline(xintercept = 0, colour = "grey40") +
-  scale_fill_manual(values = c(
-    "Community 1" = "#0072B2",
-    "Community 4" = "#D55E00",
-    "No difference" = "grey70"
-  )) +
-  scale_x_continuous(
-    limits = c(-96, 96),
-    breaks = seq(-95, 95, 10)
-  ) +
-  labs(
-    x = "Difference in interacting metabolites (percentage points)",
-    y = "Molecular target",
-    fill = NULL
-  ) +
-  theme_classic() +
-  theme(
-    legend.position = "right",
-    panel.grid.major.y = element_blank(),
-    panel.grid.minor = element_blank(),
-    axis.title = element_text(size = 14),
-    axis.text = element_text(size = 11),
-    legend.text = element_text(size = 12)) +
-  geom_vline(xintercept = c(-10, 10),
-  colour = "grey70",
-  linetype = "dashed",
-  linewidth = 0.5) 
+z_c1 <- target_zscore_c1
+z_c4 <- target_zscore_c4
 
-ggsave(
-  "gene_preference.png",
-  plot_difference,
-  width = 10,
-  height = 10
-)
-
-ggsave(
-  "gene_preference.pdf",
-  plot = plot_difference,
-  device = grDevices::cairo_pdf,
-  width = 10,
-  height = 10,
-  units = "in",
-  bg = "white"
-)
-
-write_csv(gene_difference, "checkpoints/gene_difference.csv")
+z_c1_targets <- z_c1[z_c1$zscore > 0, "target"]
+z_c4_targets <- z_c4[z_c4$zscore > 0, "target"]
 ```
 
-```{r}
-top_c1 <- gene_difference |>
-  filter(difference >= 10) |>
-  pull(Gene)
-
-top_c4 <- gene_difference |>
-  filter(difference <= -10) |>
-  pull(Gene)
-```
 
 ```{r}
 centrality_c1 <- read_csv("centrality_c1_p70.csv",
@@ -1012,21 +940,32 @@ filter_network <- function(g, comm, genes) {
   g_sub
 }
 
-g_c1_final <- filter_network(g_leiden_B, 1, top_c1)
-g_c4_final <- filter_network(g_leiden_B, 4, top_c4)
+
+g_c1_z <- filter_network(g_leiden_B, 1, z_c1_targets)
+g_c4_z <- filter_network(g_leiden_B, 4, z_c4_targets)
 ```
 
 ```{r}
 palette <- c(
   "#E41A1C", # Vermelho
-  "#388FF9", # Azul
+  "#2663ad", # Azul
   "#984EA3", # Roxo
   "#FF7F00", # Laranja
-  "#4DAF4A", # Verde
-  "#FFFF33", # Amarelo
+  "#136320", # Verde
+  "#c6e81c", # Amarelo
   "#A65628", # Marrom
   "#F781BF", # Rosa
-  "#00CAF0"  # Turquesa / Ciano
+  "#4ea4b5"  # Turquesa / Ciano
+)
+
+chemical_classes <- sort(unique(c(
+  V(g_c1_final)$chemical_class,
+  V(g_c4_final)$chemical_class
+)))
+
+chemical_classes <- setdiff(
+  chemical_classes,
+  c("Molecular target", "Other metabolites")
 )
 
 palette <- c(
@@ -1051,9 +990,22 @@ concentric_layout <- function(g) {
     ungroup()
 }
 
+bipartite_layout <- function(g) {
+
+  igraph::as_data_frame(g, what = "vertices") |>
+    group_by(type) |>
+    arrange(chemical_class, .by_group = TRUE) |>
+    mutate(
+      x = if_else(type == "Gene", 1, 0),
+      y = seq(1, 0, length.out = n())
+    ) |>
+    ungroup() |>
+    slice(match(V(g)$name, name))
+}
+
 plot_network_top <- function(g, title) {
 
-  coords <- concentric_layout(g)
+  coords <- bipartite_layout(g)
 
   set.seed(123)
 
@@ -1066,6 +1018,7 @@ plot_network_top <- function(g, title) {
       linewidth = 0.5
     ) +
 
+
     geom_node_point(
       aes(
         shape = type,
@@ -1077,14 +1030,13 @@ plot_network_top <- function(g, title) {
     geom_node_text(
       aes(
         label = name,
-        fontface = ifelse(type == "Gene", "bold", "plain")
+        fontface = ifelse(type == "Gene", "bold", "plain"),
+        hjust = ifelse(type == "Gene", 0, 1),
+        x = x + ifelse(type == "Gene", 0.04, -0.04)
       ),
       family = "sans",
-      repel = TRUE,
-      size = 5,
-      max.overlaps = Inf,
-      box.padding = 0.5,
-      point.padding = 0.8
+      repel = FALSE,
+      size = 5
     ) +
 
     scale_colour_manual(
@@ -1109,6 +1061,10 @@ plot_network_top <- function(g, title) {
     ) +
 
     coord_fixed() +
+    
+    scale_x_continuous(
+      expand = expansion(mult = c(0.25, 0.25))
+    ) +
 
     theme_graph(
       base_family = "sans",
@@ -1133,8 +1089,8 @@ plot_network_top <- function(g, title) {
   
 }
 
-plot_c1 <- plot_network_top(g_c1_final, "Community 1")
-plot_c4 <- plot_network_top(g_c4_final, "Community 4")
+plot_c1 <- plot_network_top(g_c1_z, "Community 1")
+plot_c4 <- plot_network_top(g_c4_z, "Community 4")
 ```
 
 ```{r}
@@ -1185,42 +1141,50 @@ metabolite_communities |>
   filter(community == 4) |>
   pull(name) |>
   writeLines("mets_c4.txt")
+
+gene_comm |> 
+  filter(community == 1) |>
+  pull(name) |>
+  writeLines("targets_c1.txt")
+
+gene_comm |> 
+  filter(community == 4) |>
+  pull(name) |>
+  writeLines("targets_c4.txt")
 ````
 
-```{R}
-library(cowplot)
+```{r}
+bipartite_density <- function(g) {
+  n_genes <- sum(V(g)$type == "Gene")
+  n_mets <- sum(V(g)$type == "Metabolite")
 
-figure_network <- ggdraw() +
-  draw_plot(
-    plot_difference,
-    x = 0, y = 0,
-    width = 0.45, height = 1
-  ) +
-  draw_plot(
-    plot_c1,
-    x = 0.45, y = 0.5,
-    width = 0.55, height = 0.5
-  ) +
-  draw_plot(
-    plot_c4,
-    x = 0.45, y = 0,
-    width = 0.55, height = 0.5
-  ) +
-  draw_plot_label(
-    label = c("A", "B", "C"),
-    x = c(0, 0.45, 0.45),
-    y = c(1, 1, 0.5),
-    size = 20,
-    fontface = "bold"
-  )
+  possible <- n_genes * n_mets
+  observed <- ecount(g)
+  
+  density = round(observed / possible, 3)
+  percentage = round(100 * observed / possible,3)
 
-ggsave(
-  "Figure_6.pdf",
-  plot = figure_network,
-  device = grDevices::cairo_pdf,
-  width = 18,
-  height = 16,
-  units = "in",
-  bg = "white"
-)
+  print(paste0("density: ", density, ", percentage: ", percentage))
+}
+
+is_complete <- function(g){
+  n_mets <- sum(V(g)$type == "Metabolite")
+  n_targets <- sum(V(g)$type == "Gene")
+  possible_edges <- n_mets * n_targets
+  actual_edges <- ecount(g)
+  print(actual_edges == possible_edges)
+}
+
+bipartite_density(g_c1_z)
+bipartite_density(g_c4_z)
+is_complete(g_c1_z)
+is_complete(g_c4_z)
+
+###########3 vendo antes
+bipartite_density(g_c1)
+bipartite_density(g_c4)
+is_complete(g_c4)
+is_complete(g_c1)
 ```
+
+
