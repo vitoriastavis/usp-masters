@@ -5,10 +5,10 @@ output: html_document
 
 ```{R}
 library(dplyr)
-df_name_cid <- read.csv("/home/gbiuser/Documents/vitoria/usp-masters/1-gutmgene/data/all_name_cid.csv", header=FALSE)
-# df_name_cid <- read.csv("~/usp/usp-masters/1-gutmgene/data/all_name_cid.csv", header=FALSE)
-load("~/Documents/vitoria/usp-masters/1-gutmgene/data/gutmgenem_processed.RData")
-# load("~/usp/usp-masters/1-gutmgene/data/gutmgenem_processed.RData")
+# df_name_cid <- read.csv("/home/gbiuser/Documents/vitoria/usp-masters/1-gutmgene/data/all_name_cid.csv", header=FALSE)
+df_name_cid <- read.csv("~/usp/usp-masters/1-gutmgene/data/all_name_cid.csv", header=FALSE)
+# load("~/Documents/vitoria/usp-masters/1-gutmgene/data/gutmgenem_processed.RData")
+load("~/usp/usp-masters/1-gutmgene/data/gutmgenem_processed.RData")
 
 # Get the row indices where CID is NA
 na_rows <- is.na(gutmgene_m$Metabolite_CID)
@@ -26,7 +26,7 @@ gutmgene_m$Genus <- gsub("\\.|\\]", "", gutmgene_m$Genus)
 ```
 
 ```{R}
-mets <- c("10559720", "104775", "348154", "107", "10394", "49831816")
+mets <- c("10559720", "104775", "348154", "107", "10394", "6047")
 
 genus_mets <- list()
 for (met in mets){
@@ -78,7 +78,7 @@ ggsave(
 library(tidyverse)
 
 df_assoc <- stack(genus_mets) |>
-  rename(Genus = values, CID = ind) |>
+  dplyr::rename(Genus = values, CID = ind) |>
   mutate(CID = as.character(CID)) |>
   distinct(Genus, CID)
 
@@ -119,8 +119,18 @@ p_genus_mets <- ggplot(df_assoc, aes(x = Genus, y = CID)) +
   )
 
 ggsave(
-  "p_genera_mets.png",
+  "Figure_4.png",
   plot = p_genus_mets,
+  width = 14,
+  height = 6,
+  units = "in",
+  dpi = 300
+)
+
+ggsave(
+  "Figure_4.pdf",
+  plot = p_genus_mets,
+  device = grDevices::cairo_pdf,
   width = 14,
   height = 6,
   units = "in",
