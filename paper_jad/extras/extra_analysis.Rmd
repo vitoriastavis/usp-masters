@@ -1113,7 +1113,7 @@ plot_network_top <- function(g, title) {
     coord_fixed() +
     
     scale_x_continuous(
-      expand = expansion(mult = c(0.15, 0.15))
+      expand = expansion(mult = c(0.2, 0.2))
     ) +
 
     theme_graph(
@@ -1129,7 +1129,7 @@ plot_network_top <- function(g, title) {
       legend.position = "bottom",
       legend.box = "vertical",
       legend.box.just = "center",
-      plot.margin = margin(2, 2, 2, 2, unit = "mm")
+      plot.margin = margin(1, 1, 1, 1, unit = "mm")
     ) +
     labs(
       title = NULL,
@@ -1149,7 +1149,7 @@ ggsave(
   "Figure_6.pdf",
   plot = plot_c1,
   device = grDevices::cairo_pdf,
-  width = 7,
+  width = 8,
   height = 8,
   units = "in",
   bg = "white"
@@ -1159,7 +1159,7 @@ ggsave(
   "Figure_7.pdf",
   plot = plot_c4,
   device = grDevices::cairo_pdf,
-  width = 7,
+  width = 8,
   height = 8,
   units = "in",
   bg = "white"
