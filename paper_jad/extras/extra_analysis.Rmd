@@ -506,6 +506,124 @@ metabolite_classes <- metabolite_communities |>
   distinct()
 ```
 
+
+# louvain
+
+```{R}
+partitions_louvain <- lapply(seeds, function(s) {
+  set.seed(s)
+
+  membership(
+    cluster_louvain(
+      g_leiden_B,
+      resolution = 1,
+      weights = NA
+    )
+  )
+})
+```
+
+```{R}
+ari_matrix_louvain <- outer(
+  seq_along(partitions_louvain),
+  seq_along(partitions_louvain),
+  Vectorize(function(i, j) {
+    mclust::adjustedRandIndex(
+      partitions_louvain[[i]],
+      partitions_louvain[[j]]
+    )
+  })
+)
+
+summary(ari_matrix_louvain[upper.tri(ari_matrix_louvain)])
+
+# Número de comunidades por execução
+table(sapply(partitions_louvain, function(x) length(unique(x))))
+```
+```{R}
+diag(ari_matrix_louvain) <- NA
+
+mean_ari_louvain <- rowMeans(ari_matrix_louvain, na.rm = TRUE)
+
+best_idx_louvain <- which.max(mean_ari_louvain)
+
+representative_louvain <- partitions_louvain[[best_idx_louvain]]
+```
+
+```{r}
+comparison <- data.frame(
+  Algorithm = c("Leiden", "Louvain"),
+
+  Modularity = c(
+    modularity(g_leiden_B, representative_B, weights = NA),
+    modularity(g_leiden_B, representative_louvain, weights = NA)
+  ),
+
+  Communities = c(
+    length(unique(representative_B)),
+    length(unique(representative_louvain))
+  ),
+
+  Median_ARI = c(
+    median(ari_matrix_B[upper.tri(ari_matrix_B)]),
+    median(ari_matrix_louvain[upper.tri(ari_matrix_louvain)])
+  )
+)
+
+comparison
+```
+```{r}
+mclust::adjustedRandIndex(
+  representative_B,
+  representative_louvain
+)
+
+
+```
+
+```{r}
+jaccard_comparison <- expand_grid(
+  Leiden = sort(unique(representative_B)),
+  Louvain = sort(unique(representative_louvain))
+) |>
+  rowwise() |>
+  mutate(
+    nodes_leiden = list(which(representative_B == Leiden)),
+    nodes_louvain = list(which(representative_louvain == Louvain)),
+
+    Jaccard = length(intersect(nodes_leiden, nodes_louvain)) /
+              length(union(nodes_leiden, nodes_louvain))
+  ) |>
+  ungroup() |>
+  select(-nodes_leiden, -nodes_louvain)
+
+best_matches <- jaccard_comparison |>
+  group_by(Leiden) |>
+  slice_max(Jaccard, n = 1, with_ties = FALSE) |>
+  ungroup()
+
+best_matches
+```
+
+# Subnetworks
+
+```{r}
+library(igraph)
+library(ggraph)
+library(tidyverse)
+
+g_c1 <- induced_subgraph(
+  g_leiden_B,
+  vids = V(g_leiden_B)[community == 1 & type != "Species"]
+)
+
+g_c4 <- induced_subgraph(
+  g_leiden_B,
+  vids = V(g_leiden_B)[community == 4 & type != "Species"]
+)
+
+```
+
 ```{r}
 dir.create("checkpoints", showWarnings = FALSE)
 
@@ -525,7 +643,7 @@ write_csv(class_frequency, "checkpoints/class_frequency.csv")
 
 ```{R}
 universe <- metabolite_classes |>
-  distinct(CID, community)
+  distinct(name, community)
 
 enrichment <- expand_grid(
   community = sort(unique(universe$community)),
@@ -660,122 +778,6 @@ gene_comm<- gene_communities |>
   filter(community %in% c(1, 4))
 ```
 
-# louvain
-
-```{R}
-partitions_louvain <- lapply(seeds, function(s) {
-  set.seed(s)
-
-  membership(
-    cluster_louvain(
-      g_leiden_B,
-      resolution = 1,
-      weights = NA
-    )
-  )
-})
-```
-
-```{R}
-ari_matrix_louvain <- outer(
-  seq_along(partitions_louvain),
-  seq_along(partitions_louvain),
-  Vectorize(function(i, j) {
-    mclust::adjustedRandIndex(
-      partitions_louvain[[i]],
-      partitions_louvain[[j]]
-    )
-  })
-)
-
-summary(ari_matrix_louvain[upper.tri(ari_matrix_louvain)])
-
-# Número de comunidades por execução
-table(sapply(partitions_louvain, function(x) length(unique(x))))
-```
-```{R}
-diag(ari_matrix_louvain) <- NA
-
-mean_ari_louvain <- rowMeans(ari_matrix_louvain, na.rm = TRUE)
-
-best_idx_louvain <- which.max(mean_ari_louvain)
-
-representative_louvain <- partitions_louvain[[best_idx_louvain]]
-```
-
-```{r}
-comparison <- data.frame(
-  Algorithm = c("Leiden", "Louvain"),
-
-  Modularity = c(
-    modularity(g_leiden_B, representative_B, weights = NA),
-    modularity(g_leiden_B, representative_louvain, weights = NA)
-  ),
-
-  Communities = c(
-    length(unique(representative_B)),
-    length(unique(representative_louvain))
-  ),
-
-  Median_ARI = c(
-    median(ari_matrix_B[upper.tri(ari_matrix_B)]),
-    median(ari_matrix_louvain[upper.tri(ari_matrix_louvain)])
-  )
-)
-
-comparison
-```
-```{r}
-mclust::adjustedRandIndex(
-  representative_B,
-  representative_louvain
-)
-
-
-```
-
-```{r}
-jaccard_comparison <- expand_grid(
-  Leiden = sort(unique(representative_B)),
-  Louvain = sort(unique(representative_louvain))
-) |>
-  rowwise() |>
-  mutate(
-    nodes_leiden = list(which(representative_B == Leiden)),
-    nodes_louvain = list(which(representative_louvain == Louvain)),
-
-    Jaccard = length(intersect(nodes_leiden, nodes_louvain)) /
-              length(union(nodes_leiden, nodes_louvain))
-  ) |>
-  ungroup() |>
-  select(-nodes_leiden, -nodes_louvain)
-
-best_matches <- jaccard_comparison |>
-  group_by(Leiden) |>
-  slice_max(Jaccard, n = 1, with_ties = FALSE) |>
-  ungroup()
-
-best_matches
-```
-
-# Subnetworks
-
-```{r}
-library(igraph)
-library(ggraph)
-library(tidyverse)
-
-g_c1 <- induced_subgraph(
-  g_leiden_B,
-  vids = V(g_leiden_B)[community == 1 & type != "Species"]
-)
-
-g_c4 <- induced_subgraph(
-  g_leiden_B,
-  vids = V(g_leiden_B)[community == 4 & type != "Species"]
-)
-
-```
 
 ```{r}
 target_proportion_c1 <- data.frame()
@@ -786,7 +788,7 @@ total_c4 <- nrow(metabolite_communities[metabolite_communities$community == 4,])
 
 for (target in gene_comm$name){
   mets_predicted <- met_gene_edges[met_gene_edges$Gene == target, "CID"]
-  coms <- universe[universe$CID %in% mets_predicted, "community"] 
+  coms <- universe[universe$CID %in% mets_predicted, ] 
   
   mets_predicted_c1 <- nrow(coms[coms$community == 1,])
   mets_predicted_c4 <- nrow(coms[coms$community == 4,])
@@ -801,8 +803,8 @@ for (target in gene_comm$name){
   }
 }
 
-colnames(target_proportion_c1) <- c("target", "predicted_m", "percent")
-colnames(target_proportion_c4) <- c("target", "predicted_m", "percent")
+colnames(target_proportion_c1) <- c("target", "predicted_m", "percent_c1")
+colnames(target_proportion_c4) <- c("target", "predicted_m", "percent_c4")
 
 target_proportion_c1 <- target_proportion_c1 |>
   arrange(desc(percent))
@@ -827,6 +829,30 @@ z_c4 <- target_zscore_c4
 z_c1_targets <- z_c1[z_c1$zscore > 0, "target"]
 z_c4_targets <- z_c4[z_c4$zscore > 0, "target"]
 ```
+
+````{r}
+library(dplyr)
+library(gt)
+
+target_metrics <- bind_rows(
+  z_c1 |>
+    dplyr::transmute(
+      community = "1",
+      target = target,
+      proportion = percent_c1,
+      zscore = zscore
+    ),
+  z_c4 |>
+    dplyr::transmute(
+      community = "4",
+      target = target,
+      proportion = percent_c4,
+      zscore = zscore
+    )
+) |>
+  dplyr::arrange(community, desc(zscore))
+
+````
 
 ```{r}
 centrality_c1 <- read_csv("centrality_c1_p70.csv",
@@ -1087,7 +1113,7 @@ plot_network_top <- function(g, title) {
     coord_fixed() +
     
     scale_x_continuous(
-      expand = expansion(mult = c(0.25, 0.25))
+      expand = expansion(mult = c(0.15, 0.15))
     ) +
 
     theme_graph(
@@ -1102,7 +1128,8 @@ plot_network_top <- function(g, title) {
       legend.text = element_text(size = 12),
       legend.position = "bottom",
       legend.box = "vertical",
-      legend.box.just = "center"
+      legend.box.just = "center",
+      plot.margin = margin(2, 2, 2, 2, unit = "mm")
     ) +
     labs(
       title = NULL,
@@ -1119,21 +1146,39 @@ plot_c4 <- plot_network_top(g_c4_z, "Community 4")
 
 ```{r}
 ggsave(
-  "network_c1.pdf",
+  "Figure_6.pdf",
   plot = plot_c1,
   device = grDevices::cairo_pdf,
-  width = 10,
-  height = 10,
+  width = 7,
+  height = 8,
   units = "in",
   bg = "white"
 )
 
 ggsave(
-  "network_c4.pdf",
+  "Figure_7.pdf",
   plot = plot_c4,
   device = grDevices::cairo_pdf,
-  width = 10,
-  height = 10,
+  width = 7,
+  height = 8,
+  units = "in",
+  bg = "white"
+)
+
+ggsave(
+  "Figure_6.png",
+  plot = plot_c1,
+  width = 7,
+  height = 8,
+  units = "in",
+  bg = "white"
+)
+
+ggsave(
+  "Figure_7.png",
+  plot = plot_c4,
+  width = 7,
+  height = 8,
   units = "in",
   bg = "white"
 )
