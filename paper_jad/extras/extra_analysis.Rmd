@@ -1106,8 +1106,8 @@ plot_network_top <- function(g, title, colours, legend_nrow = 3) {
     ) +
 
     guides(
-      shape = guide_legend(order = 1),
-      colour = guide_legend(order = 2, nrow = legend_nrow, byrow = TRUE)
+      shape = guide_legend(order = 1, ncol = 1),
+      colour = guide_legend(order = 2, ncol = 1)
     ) +
 
     coord_fixed() +
@@ -1122,12 +1122,11 @@ plot_network_top <- function(g, title, colours, legend_nrow = 3) {
     ) +
 
     theme(
-      legend.title = element_text(size = 14, hjust = 0.5),
-      legend.title.position = "top",
-      legend.text = element_text(size = 12),
-      legend.position = "bottom",
+      legend.position = "right",
       legend.box = "vertical",
-      legend.box.just = "center",
+      legend.box.just = "left",
+      legend.title = element_text(size = 14, hjust = 0),
+      legend.spacing.y = unit(4, "mm"),
       plot.margin = margin(1, 1, 1, 1, unit = "mm"),
       legend.box.spacing = unit(0, "mm"),
       legend.margin = margin(0, 0, 0, 0),
@@ -1495,10 +1494,11 @@ g_c4_z3 <- filter_network(g_leiden_B, 4, z_c4_targets, selected_metabolites_3, n
 ```{r}
 
 palette_3 <- c(
+  "#e0d500", # Amarelo
   "#E41A1C", # Vermelho
   "#2663ad", # Azul
-  "#136320", # Verde
-  "#e0d500" # Amarelo
+  "#1e9e33" # Verde
+
 )
 
 chemical_classes3 <- sort(unique(c(
@@ -1513,11 +1513,10 @@ chemical_classes3 <- setdiff(
 
 palette3 <- c(
   setNames(
-    palette3,
+    palette_3,
     chemical_classes3
   ),
-  "Molecular target" = "#222222",
-  "Other metabolites" = "#CCCCCC"
+  "Molecular target" = "#222222"
 )
 
 plot_c1_3 <- plot_network_top(g_c1_z3, "Community 1", palette3, 1)
@@ -1583,4 +1582,85 @@ bipartite_density(g_c1_z2)
 bipartite_density(g_c4_z2)
 is_complete(g_c1_z2)
 is_complete(g_c4_z2)
+```
+
+
+````{r}
+get_top_targets <- function(g, comm, n = 15) {
+
+  g_comm <- induced_subgraph(
+    g,
+    vids = V(g)[community == comm]
+  )
+
+  tibble(
+    target = V(g_comm)$name,
+    type = V(g_comm)$type,
+    degree = degree(g_comm)
+  ) |>
+    filter(type == "Gene") |>
+    arrange(desc(degree), target) |>
+    slice_head(n = n) |>
+    pull(target)
+}
+
+top_c11 <- get_top_targets(g_leiden_B, 1, n = 10)
+top_c41 <- get_top_targets(g_leiden_B, 4, n = 10)
+
+g_c1_z4 <- filter_network(g_leiden_B, 1, top_c11,selected_metabolites_3, node_classes_3)
+g_c4_z4 <- filter_network(g_leiden_B, 4, top_c41,selected_metabolites_3, node_classes_3)
+
+plot_c1_4 <- plot_network_top(g_c1_z4, "Community 1", palette3, 1)
+plot_c4_4 <- plot_network_top(g_c4_z4, "Community 4", palette3, 1)
+
+bipartite_density(g_c1)
+bipartite_density(g_c4)
+is_complete(g_c1_z4)
+is_complete(g_c4_z4)
+
+bipartite_density(g_c1_z4)
+bipartite_density(g_c4_z4)
+is_complete(g_c1_z4)
+is_complete(g_c4_z4)
+````
+
+
+```{r}
+ggsave(
+  "Figure_6.pdf",
+  plot = plot_c1_4,
+  device = grDevices::cairo_pdf,
+  width = 8,
+  height = 3.5,
+  units = "in",
+  bg = "white"
+)
+
+ggsave(
+  "Figure_6.png",
+  plot = plot_c1_4,
+  width =8,
+  height = 3.5,
+  units = "in",
+  bg = "white"
+)
+
+ggsave(
+  "Figure_7.pdf",
+  plot = plot_c4_4,
+  device = grDevices::cairo_pdf,
+  width = 9,
+  height = 4,
+  units = "in",
+  bg = "white"
+)
+
+ggsave(
+  "Figure_7.png",
+  plot = plot_c4_4,
+  width = 9,
+  height = 4,
+  units = "in",
+  bg = "white"
+)
 ```
