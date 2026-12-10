@@ -1,12 +1,14 @@
 const fs = require('fs');
 const cytoscape = require('cytoscape');
 
+// Percentis independentes
+const Q_MET = Number(process.argv[2] || 80);
+const Q_TARGET = Number(process.argv[3] || 80);
 
-// Percentil (default = 80)
-const Q = Number(process.argv[2] || 80);
-
-if (!Number.isFinite(Q) || Q < 0 || Q > 100) {
-    throw Error('Invalid percentile');
+for (const q of [Q_MET, Q_TARGET]) {
+    if (!Number.isFinite(q) || q < 0 || q > 100) {
+        throw Error('Invalid percentile');
+    }
 }
 
 // Carregar a rede original
@@ -32,7 +34,8 @@ data.elements.nodes.forEach(node => {
     }
 });
 
-const clean = x => String(x == null ? '' : x).replace(/"/g, '').trim();
+const clean = x => String(x == null ? '' : x)
+    .replace(/"/g, '').trim();
 
 for (const n of data.elements.nodes) {
     n.data.name = clean(n.data.name) || String(n.data.id);
@@ -53,17 +56,21 @@ cy.nodes().filter(n =>
     n.data('name') === 'NA'
 ).remove();
 
-// Identificar metabólitos e MDD
+// Identificar metabólitos, alvos e MDD
 const mets = cy.nodes().filter(
     n => n.data('type') === 'Metabolite'
+);
+
+const targets = cy.nodes().filter(
+    n => n.data('type') === 'Gene'
 );
 
 const mdd = cy.nodes().filter(
     n => n.data('name') === 'MDD'
 );
 
-if (mdd.length !== 1 || !mets.length) {
-    throw Error('Expected one MDD node and at least one metabolite');
+if (mdd.length !== 1 || !mets.length || !targets.length) {
+    throw Error('Expected MDD, metabolites and targets');
 }
 
 // Calcular métricas na rede completa
@@ -74,22 +81,30 @@ const clo = cy.elements().closenessCentralityNormalized();
 const dij = cy.elements().dijkstra(mdd, () => 1, false);
 
 // Organizar resultados
-const rows = mets.map(n => ({
-    CID: n.data('name'),
-    id: n.id(),
-    degree: n.degree(),
-    betweenness: bet.betweenness(n) || 0,
-    closeness: clo.closeness(n) || 0,
-    distance_MDD: dij.distanceTo(n),
-    targets: n.connectedEdges()
-        .connectedNodes()
-        .filter(x => x.data('type') === 'Gene')
-        .map(x => x.data('name'))
-        .join('; ')
-}));
+function getRows(nodes, type) {
+
+    return nodes.map(n => ({
+        name: n.data('name'),
+        id: n.id(),
+        degree: n.degree(),
+        betweenness: bet.betweenness(n) || 0,
+        closeness: clo.closeness(n) || 0,
+        distance_MDD: dij.distanceTo(n),
+
+        interactions: n.connectedEdges()
+            .connectedNodes()
+            .filter(x => x.data('type') === type)
+            .map(x => x.data('name'))
+            .join('; ')
+    }));
+}
+
+const metRows = getRows(mets, 'Gene');
+const targetRows = getRows(targets, 'Metabolite');
 
 // Função para calcular percentis
 function percentile(values, p) {
+
     const s = [...values].sort((a, b) => a - b);
     const i = p / 100 * (s.length - 1);
     const l = Math.floor(i);
@@ -98,45 +113,61 @@ function percentile(values, p) {
     return s[l] + (i - l) * (s[u] - s[l]);
 }
 
-// Calcular limiares globais
 const metrics = [
     'degree',
     'betweenness',
     'closeness'
 ];
 
-const thresholds = Object.fromEntries(
-    metrics.map(k => [
-        k,
-        percentile(rows.map(r => r[k]), Q)
-    ])
-);
+// Calcular limiares separadamente
+function getThresholds(rows, Q) {
 
-// Selecionar metabólitos que passam nos três limiares
-for (const r of rows) {
-    r.passes = metrics.every(
-        k => r[k] >= thresholds[k]
+    return Object.fromEntries(
+        metrics.map(k => [
+            k,
+            percentile(rows.map(r => r[k]), Q)
+        ])
     );
 }
 
-// Colunas do CSV
-const columns = [
-    'CID',
-    'id',
-    'degree',
-    'betweenness',
-    'closeness',
-    'distance_MDD',
-    'targets',
-    'passes'
-];
+// Verificar os três limiares
+function applyThresholds(rows, thresholds) {
 
+    for (const r of rows) {
+        r.passes = metrics.every(
+            k => r[k] >= thresholds[k]
+        );
+    }
+}
+
+
+// Exportar CSV
 const csv = v => '"' + String(v).replace(/"/g, '""') + '"';
 
-// Ordenar e exportar
-function save(path, records) {
+function save(path, records, type) {
 
-    // Distância crescente e degree decrescente
+    const columns = [
+        'name',
+        'id',
+        'degree',
+        'betweenness',
+        'closeness',
+        'distance_MDD',
+        'interactions',
+        'passes'
+    ];
+
+    const headers = [
+        type === 'met' ? 'CID' : 'target',
+        'id',
+        'degree',
+        'betweenness',
+        'closeness',
+        'distance_MDD',
+        type === 'met' ? 'targets' : 'metabolites',
+        'passes'
+    ];
+
     records.sort((a, b) =>
         (a.distance_MDD === b.distance_MDD
             ? 0
@@ -147,7 +178,7 @@ function save(path, records) {
     fs.writeFileSync(
         path,
         [
-            columns.join(','),
+            headers.join(','),
             ...records.map(
                 r => columns.map(k => csv(r[k])).join(',')
             )
@@ -155,42 +186,70 @@ function save(path, records) {
     );
 }
 
-console.log('Global thresholds:', thresholds);
-console.log('Total metabolites:', rows.length);
-
-// Analisar comunidades 1 e 4
-for (const c of [1, 4]) {
+// Analisar uma comunidade
+function analyzeCommunity(rows, file, output, type, Q) {
 
     const ids = new Set(
-        fs.readFileSync(`mets_c${c}.txt`, 'utf8')
+        fs.readFileSync(file, 'utf8')
             .split(/\r?\n/)
             .map(clean)
             .filter(Boolean)
     );
 
-    const subset = rows.filter(r => ids.has(r.CID));
+    const subset = rows.filter(r => ids.has(r.name));
 
-    // Verificar IDs não encontrados
     const missing = [...ids].filter(
-        id => !subset.some(r => r.CID === id)
+        id => !subset.some(r => r.name === id)
     );
 
     if (missing.length) {
-        console.warn(`C${c}: unmatched IDs:`, missing);
+        console.warn(`${file}: unmatched IDs:`, missing);
     }
 
-    // Filtrar pelo percentil
+    if (!subset.length) {
+        console.warn(`${file}: no matching nodes`);
+        return;
+    }
+
+    // Calcular limiares dentro da comunidade
+    const thresholds = getThresholds(subset, Q);
+
+    // Aplicar limiares intracomunitários
+    applyThresholds(subset, thresholds);
+
     const selected = subset.filter(r => r.passes);
 
-    // Exportar todos os metabólitos da comunidade
-    //save(`centrality_c${c}_all.csv`, subset);
+    save(output, selected, type);
 
-    // Exportar apenas os selecionados
-    save(`centrality_c${c}_p${Q}.csv`, selected);
-
+    console.log(`\n${file}`);
+    console.log('Percentile:', Q);
+    console.log('Community thresholds:', thresholds);
     console.log(
-        `C${c}: ${selected.length}/${subset.length} selected`
+        `${selected.length}/${subset.length} selected`
     );
+}
+
+console.log('\nTotal metabolites:', metRows.length);
+console.log('Total targets:', targetRows.length);
+
+// Analisar comunidades 1 e 4
+for (const c of [1, 4]) {
+
+    analyzeCommunity(
+        metRows,
+        `mets_c${c}.txt`,
+        `centrality_c${c}_local_p${Q_MET}.csv`,
+        'met',
+        Q_MET
+    );
+
+    // analyzeCommunity(
+    //     targetRows,
+    //     `targets_c${c}.txt`,
+    //     `centrality_targets_c${c}_local_p${Q_TARGET}.csv`,
+    //     'target',
+    //     Q_TARGET
+    // );
 }
 
 cy.destroy();

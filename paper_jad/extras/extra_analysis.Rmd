@@ -940,9 +940,9 @@ print(other_metabolites, n = Inf, width = Inf)
 ```
 
 ```{r}
-filter_network <- function(g, comm, genes) {
+filter_network <- function(g, comm, genes, selected_mets, node_classes) {
 
-  cids <- selected_metabolites |>
+  cids <- selected_mets |>
     filter(community == comm) |>
     pull(CID)
 
@@ -991,8 +991,8 @@ filter_network <- function(g, comm, genes) {
 }
 
 
-g_c1_z <- filter_network(g_leiden_B, 1, z_c1_targets)
-g_c4_z <- filter_network(g_leiden_B, 4, z_c4_targets)
+g_c1_z <- filter_network(g_leiden_B, 1, z_c1_targets, selected_metabolites, node_classes)
+g_c4_z <- filter_network(g_leiden_B, 4, z_c4_targets, selected_metabolites, node_classes)
 ```
 
 ```{r}
@@ -1002,15 +1002,16 @@ palette <- c(
   "#984EA3", # Roxo
   "#FF7F00", # Laranja
   "#136320", # Verde
-  "#c6e81c", # Amarelo
+  "#1ce882", # Amarelo
   "#A65628", # Marrom
   "#F781BF", # Rosa
-  "#4ea4b5"  # Turquesa / Ciano
+  "#4ea4b5", # Turquesa / Ciano
+  "#e0d500" # Amarelo
 )
 
 chemical_classes <- sort(unique(c(
-  V(g_c1_final)$chemical_class,
-  V(g_c4_final)$chemical_class
+  V(g_c1_z2)$chemical_class,
+  V(g_c4_z2)$chemical_class
 )))
 
 chemical_classes <- setdiff(
@@ -1053,7 +1054,7 @@ bipartite_layout <- function(g) {
     slice(match(V(g)$name, name))
 }
 
-plot_network_top <- function(g, title) {
+plot_network_top <- function(g, title, colours, legend_nrow = 3) {
 
   coords <- bipartite_layout(g)
 
@@ -1080,7 +1081,6 @@ plot_network_top <- function(g, title) {
     geom_node_text(
       aes(
         label = name,
-        fontface = ifelse(type == "Gene", "bold", "plain"),
         hjust = ifelse(type == "Gene", 0, 1),
         x = x + ifelse(type == "Gene", 0.04, -0.04)
       ),
@@ -1090,7 +1090,7 @@ plot_network_top <- function(g, title) {
     ) +
 
     scale_colour_manual(
-      values = palette,
+      values = colours,
       breaks = function(x) setdiff(x, "Molecular target")
     ) +
 
@@ -1107,13 +1107,13 @@ plot_network_top <- function(g, title) {
 
     guides(
       shape = guide_legend(order = 1),
-      colour = guide_legend(order = 2, nrow = 3, byrow = TRUE)
+      colour = guide_legend(order = 2, nrow = legend_nrow, byrow = TRUE)
     ) +
 
     coord_fixed() +
     
     scale_x_continuous(
-      expand = expansion(mult = c(0.2, 0.2))
+      expand = expansion(mult = c(0.25, 0.25))
     ) +
 
     theme_graph(
@@ -1122,14 +1122,16 @@ plot_network_top <- function(g, title) {
     ) +
 
     theme(
-      plot.title = element_text(hjust = 0.5, size = 20),
       legend.title = element_text(size = 14, hjust = 0.5),
       legend.title.position = "top",
       legend.text = element_text(size = 12),
       legend.position = "bottom",
       legend.box = "vertical",
       legend.box.just = "center",
-      plot.margin = margin(1, 1, 1, 1, unit = "mm")
+      plot.margin = margin(1, 1, 1, 1, unit = "mm"),
+      legend.box.spacing = unit(0, "mm"),
+      legend.margin = margin(0, 0, 0, 0),
+      legend.box.margin = margin(0, 0, 0, 0)
     ) +
     labs(
       title = NULL,
@@ -1240,4 +1242,345 @@ is_complete(g_c4)
 is_complete(g_c1)
 ```
 
+# testando
 
+```{r}
+centrality_c1_2 <- read_csv("centrality_c1_local_p80.csv",
+                         show_col_types = FALSE)
+
+centrality_c4_2 <- read_csv("centrality_c4_local_p80.csv",
+                         show_col_types = FALSE)
+
+selected_metabolites_2 <- bind_rows(
+  centrality_c1_2 |> mutate(community = 1),
+  centrality_c4_2 |> mutate(community = 4)
+) |>
+  mutate(CID = as.character(CID)) |>
+  left_join(
+    mets_classified |>
+      mutate(CID = as.character(CID)) |>
+      select(CID, Name, Classification),
+    by = "CID"
+  )
+```
+
+```{r}
+node_classes_2 <- metabolite_classes |>
+  mutate(
+    CID = as.character(CID),
+    community = as.integer(community)
+  ) |>
+  inner_join(
+    selected_metabolites_2 |>
+      distinct(CID, community),
+    by = c("CID", "community")
+  ) |>
+  inner_join(
+    enrichment_sig |>
+      filter(p_adj < 0.01) |>
+      mutate(community = as.integer(community)) |>
+      select(community, Classification,
+             fold_enrichment, p_adj),
+    by = c("community", "Classification")
+  ) |>
+  arrange(desc(fold_enrichment), p_adj, Classification) |>
+  group_by(CID, community) |>
+  slice_head(n = 1) |>
+  ungroup()
+
+# so pra manter os q precisam ir pelo classyfire
+other_metabolites2 <- selected_metabolites_2 |>
+  anti_join(node_classes_2, by = c("CID", "community")) |>
+  select(CID, Name, community) |>
+  left_join(
+    mets_merged |>
+      mutate(CID = as.character(CID)) |>
+      select(CID, Superclass, Class, Subclass),
+    by = "CID"
+  ) |>
+  arrange(community)
+
+
+fallback_classes_2 <- other_metabolites2 |>
+  transmute(
+    CID,
+    community = as.integer(community),
+    Classification = str_to_lower(Class),
+    fold_enrichment = NA_real_,
+    p_adj = NA_real_
+  )
+
+node_classes_2 <- bind_rows(
+  node_classes_2,
+  fallback_classes_2
+)
+
+selected_metabolites_2 |>
+  select(CID, Name, community) |>
+  left_join(
+    node_classes_2 |>
+      select(CID, community, Classification,
+             fold_enrichment, p_adj),
+    by = c("CID", "community")
+  ) |>
+  print(n = Inf)
+```
+
+
+```{r}
+g_c1_z2 <- filter_network(g_leiden_B, 1, z_c1_targets, selected_metabolites_2, node_classes_2)
+g_c4_z2 <- filter_network(g_leiden_B, 4, z_c4_targets, selected_metabolites_2, node_classes_2)
+```
+
+```{r}
+plot_c1_2 <- plot_network_top(g_c1_z2, "Community 1", 1)
+plot_c4_2 <- plot_network_top(g_c4_z2, "Community 4")
+
+ggsave(
+  "Figure_6.pdf",
+  plot = plot_c1_2,
+  device = grDevices::cairo_pdf,
+  width = 7,
+  height = 6,
+  units = "in",
+  bg = "white"
+)
+
+ggsave(
+  "Figure_6.png",
+  plot = plot_c1_2,
+  width = 7,
+  height = 6,
+  units = "in",
+  bg = "white"
+)
+
+ggsave(
+  "Figure_7.pdf",
+  plot = plot_c4_2,
+  device = grDevices::cairo_pdf,
+  width = 11,
+  height = 8,
+  units = "in",
+  bg = "white"
+)
+
+ggsave(
+  "Figure_7.png",
+  plot = plot_c4_2,
+  width = 11,
+  height = 8,
+  units = "in",
+  bg = "white"
+)
+```
+
+```{r}
+table(V(g_c1_z2)$type)
+table(V(g_c4_z2)$type)
+
+bipartite_density(g_c1_z2)
+bipartite_density(g_c4_z2)
+is_complete(g_c1_z2)
+is_complete(g_c4_z2)
+```
+
+# testando de novo
+
+```{r}
+centrality_c1_3 <- read_csv("centrality_c1_local_p70.csv",
+                         show_col_types = FALSE)
+
+centrality_c4_3 <- read_csv("centrality_c4_local_p70.csv",
+                         show_col_types = FALSE)
+
+centrality_c1_3$CID <- as.character(centrality_c1_3$CID)
+
+selected_metabolites_3 <- bind_rows(
+  centrality_c1_3 |> mutate(community = 1),
+  centrality_c4_3 |> mutate(community = 4)
+) |>
+  mutate(CID = as.character(CID)) |>
+  left_join(
+    mets_classified |>
+      mutate(CID = as.character(CID)) |>
+      select(CID, Name, Classification),
+    by = "CID"
+  )
+```
+
+```{r}
+node_classes_3 <- metabolite_classes |>
+  mutate(
+    CID = as.character(CID),
+    community = as.integer(community)
+  ) |>
+  inner_join(
+    selected_metabolites_3 |>
+      distinct(CID, community),
+    by = c("CID", "community")
+  ) |>
+  inner_join(
+    enrichment_sig |>
+      filter(p_adj < 0.01) |>
+      mutate(community = as.integer(community)) |>
+      select(community, Classification,
+             fold_enrichment, p_adj),
+    by = c("community", "Classification")
+  ) |>
+  arrange(desc(fold_enrichment), p_adj, Classification) |>
+  group_by(CID, community) |>
+  slice_head(n = 1) |>
+  ungroup()
+
+# so pra manter os q precisam ir pelo classyfire
+other_metabolites3 <- selected_metabolites_3 |>
+  anti_join(node_classes_3, by = c("CID", "community")) |>
+  select(CID, Name, community) |>
+  left_join(
+    mets_merged |>
+      mutate(CID = as.character(CID)) |>
+      select(CID, Superclass, Class, Subclass),
+    by = "CID"
+  ) |>
+  arrange(community)
+
+
+fallback_classes_3 <- other_metabolites3 |>
+  transmute(
+    CID,
+    community = as.integer(community),
+    Classification = str_to_lower(Class),
+    fold_enrichment = NA_real_,
+    p_adj = NA_real_
+  )
+
+node_classes_3 <- bind_rows(
+  node_classes_3,
+  fallback_classes_3
+)
+
+selected_metabolites_3 |>
+  select(CID, Name, community) |>
+  left_join(
+    node_classes_3 |>
+      select(CID, community, Classification,
+             fold_enrichment, p_adj),
+    by = c("CID", "community")
+  ) |>
+  print(n = Inf)
+
+selected_metabolites_3 <- selected_metabolites_3 %>%
+  semi_join(
+    node_classes_3 %>%
+      filter(!is.na(p_adj), p_adj < 0.01),
+    by = c("CID", "community")
+  )
+
+node_classes_3 <- node_classes_3 %>%
+  semi_join(
+    selected_metabolites_3,
+    by = c("CID", "community")
+  )
+
+
+```
+
+
+```{r}
+g_c1_z3 <- filter_network(g_leiden_B, 1, z_c1_targets, selected_metabolites_3, node_classes_3)
+g_c4_z3 <- filter_network(g_leiden_B, 4, z_c4_targets, selected_metabolites_3, node_classes_3)
+```
+
+```{r}
+
+palette_3 <- c(
+  "#E41A1C", # Vermelho
+  "#2663ad", # Azul
+  "#136320", # Verde
+  "#e0d500" # Amarelo
+)
+
+chemical_classes3 <- sort(unique(c(
+  V(g_c1_z3)$chemical_class,
+  V(g_c4_z3)$chemical_class
+)))
+
+chemical_classes3 <- setdiff(
+  chemical_classes3,
+  c("Molecular target", "Other metabolites")
+)
+
+palette3 <- c(
+  setNames(
+    palette3,
+    chemical_classes3
+  ),
+  "Molecular target" = "#222222",
+  "Other metabolites" = "#CCCCCC"
+)
+
+plot_c1_3 <- plot_network_top(g_c1_z3, "Community 1", palette3, 1)
+plot_c4_3 <- plot_network_top(g_c4_z3, "Community 4", palette3, 1)
+
+```
+
+```{r}
+table(V(g_c1_z3)$type)
+table(V(g_c4_z3)$type)
+
+bipartite_density(g_c1_z3)
+bipartite_density(g_c4_z3)
+is_complete(g_c1_z3)
+is_complete(g_c4_z3)
+```
+
+```{r}
+ggsave(
+  "Figure_6.pdf",
+  plot = plot_c1_3,
+  device = grDevices::cairo_pdf,
+  width = 6.5,
+  height = 4.5,
+  units = "in",
+  bg = "white"
+)
+
+ggsave(
+  "Figure_6.png",
+  plot = plot_c1_3,
+  width = 6.5,
+  height = 5.5,
+  units = "in",
+  bg = "white"
+)
+
+ggsave(
+  "Figure_7.pdf",
+  plot = plot_c4_3,
+  device = grDevices::cairo_pdf,
+  width = 7,
+  height = 6,
+  units = "in",
+  bg = "white"
+)
+
+ggsave(
+  "Figure_7.png",
+  plot = plot_c4_3,
+  width = 7,
+  height = 6,
+  units = "in",
+  bg = "white"
+)
+```
+
+```{r}
+table(V(g_c1_z2)$type)
+table(V(g_c4_z2)$type)
+
+bipartite_density(g_c1_z2)
+bipartite_density(g_c4_z2)
+is_complete(g_c1_z2)
+is_complete(g_c4_z2)
+```
